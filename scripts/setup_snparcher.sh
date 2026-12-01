@@ -1,7 +1,7 @@
 #!/bin/bash
 # Downloads snpArcher into vcf_pipeline/snpArcher and applies the CTS edits
 # (see SNParcher_changes.md section 1) on git branch "targeted-calling".
-# Run once:  bash /projects/cts/jamie/vcf_pipeline/scripts/setup_snparcher.sh
+# Run once:  bash <pipeline_folder>/scripts/setup_snparcher.sh
 # Already have snpArcher/? Update it instead:  bash .../scripts/update_snparcher.sh
 set -euo pipefail
 

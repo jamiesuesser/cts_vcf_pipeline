@@ -55,7 +55,7 @@ default-resources:
   mem_mb_reduced: attempt * 1700
   tmpdir: system_tmpdir
   slurm_partition: "normal_q"
-  slurm_account: "consgen"
+  slurm_account: "<your_slurm_account>"   # set in edit_me_before_running.yaml
   runtime: attempt * 240
 
 # Control number of threads each rule will use.
@@ -95,6 +95,8 @@ set-threads:
 # mem_mb controls the scheduler request. mem_mb_reduced controls tool memory
 # budgets below the scheduler limit and should be an integer number of MB.
 set-resources:
+  qc_qc_dashboard:
+    mem_mb: attempt * 8000
   index_reference:
     mem_mb: 150000
     runtime: 4320
@@ -203,3 +205,5 @@ set-resources:
   #   slurm_partition: high-mem
   #   runtime: 1440
   #   cpus_per_task: 32
+
+rerun-triggers: mtime

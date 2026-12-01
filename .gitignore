@@ -6,3 +6,5 @@ __pycache__/
 *.patch
 *.bak
 diag_*.txt
+edit_me_before_running*.yaml
+!edit_me_before_running.example.yaml

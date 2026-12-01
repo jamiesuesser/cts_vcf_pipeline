@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply the CTS edits to a snpArcher checkout. Safe to run more than once.
 
-Usage:  python patch_snparcher.py /projects/cts/jamie/vcf_pipeline/snpArcher
+Usage:  python patch_snparcher.py <pipeline_folder>/snpArcher
 
 Edits (see SNParcher_changes.md section 1):
   1a  HaplotypeCaller also gets -L targets_bed with --interval-set-rule INTERSECTION
@@ -15,6 +15,8 @@ Edits (see SNParcher_changes.md section 1):
       samples instead of handing PLINK an empty VCF (which stops the run)
   1e  trimmed reads (results/filtered_fastqs) are temporary: deleted once the
       sample is mapped (they are ~3 GB per deep sample and never used again)
+  1f  the GenomicsDB sample map depends on config/sample_ids.txt, so joint
+      genotyping is redone whenever samples are added or removed
 """
 import re
 import sys
@@ -126,5 +128,25 @@ if 'temp("results/filtered_fastqs/' not in f:
     f = f.replace(OLD2, 'r2=temp("results/filtered_fastqs/{sample}/{library}/{input_unit}_2.fastq.gz"),  # CTS edit')
     fq.write_text(f)
     changed.append("1e trimmed reads temporary")
+
+# ---- 1f: joint genotyping is redone when the sample list changes ---------------
+# Snakemake reruns on file dates. Removing samples (or adding samples whose gVCFs
+# are older than the mapfile) left the old mapfile/GenomicsDB/VCF in place.
+# vcf_pipeline writes config/sample_ids.txt only when the list of IDs changes.
+OLD = '''def create_db_mapfile_input(wc):
+    inputs = {"gvcfs": get_joint_gvcf_paths()}
+'''
+NEW = OLD + '''    if os.path.exists("config/sample_ids.txt"):  # CTS edit: sample list is an input
+        inputs["sample_ids"] = "config/sample_ids.txt"
+'''
+for vc in ["gatk_intervals.smk", "joint_gvcf.smk"]:
+    p = root / "workflow/rules/variant_calling" / vc
+    v = p.read_text()
+    if "CTS edit: sample list is an input" in v:
+        continue
+    if v.count(OLD) != 1:
+        die(f"{p} is not in the expected form")
+    p.write_text(v.replace(OLD, NEW))
+    changed.append(f"1f mapfile depends on sample list ({vc})")
 
 print("Applied: " + ", ".join(changed) if changed else "All CTS edits already present.")

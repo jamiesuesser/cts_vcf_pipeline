@@ -2,7 +2,7 @@
 """Per-step memory / time / CPU use for a finished (or partly finished) run.
 
 Usage (from any folder, with the snparcher conda env active):
-    python /projects/cts/jamie/vcf_pipeline/scripts/resource_report.py /projects/cts/jamie/runs/<run_name>
+    python <pipeline_folder>/scripts/resource_report.py <keep_results_root>/<run_name>
 
 Reads snpArcher's benchmark files (one per job: peak memory, wall time, CPU
 time), works out which step (rule) each belongs to, and compares them with

@@ -12,9 +12,9 @@
 #
 #  HOW TO RUN (copy/paste from any folder, on tinkercliffs2):
 #
-#      bash /projects/cts/jamie/vcf_pipeline/run_pipeline.sh --test-email
-#      bash /projects/cts/jamie/vcf_pipeline/run_pipeline.sh --dry-run
-#      bash /projects/cts/jamie/vcf_pipeline/run_pipeline.sh
+#      bash <pipeline_folder>/run_pipeline.sh --test-email
+#      bash <pipeline_folder>/run_pipeline.sh --dry-run
+#      bash <pipeline_folder>/run_pipeline.sh
 #
 #  1st line: checks that email works
 #  2nd line: shows what would run, runs nothing
@@ -23,7 +23,7 @@
 #
 #  Checking on a run (log back in to tinkercliffs2 first):
 #      screen -r vcf_<run_name>
-#      tail -f /projects/cts/jamie/runs/<run_name>/logs/pipeline_console.log
+#      tail -f <keep_results_root>/<run_name>/logs/pipeline_console.log
 # =====================================================================
 
 
@@ -32,14 +32,14 @@
 # ---------------------------------------------------------------------
 
 # Set name for this run. 
-run_name: "batch01_Nov16_testrun"
+run_name: "my_batch"
 
 # Where run folders are created
-output_root: "/scratch/jamiesuesser/runs"
+output_root: "/scratch/<your_PID>/runs"
 
 # Where finished results are copied when a run ends (VCFs, GVCFs, QC, logs - not BAMs).
 # Leave empty ("") to keep everything in output_root only.
-keep_results_root: "/projects/cts/jamie/runs"
+keep_results_root: "/projects/<your_project>/runs"
 
 # Note: Results go to <output_root>/<run_name>/
 
@@ -48,13 +48,13 @@ keep_results_root: "/projects/cts/jamie/runs"
 # Folder(s) holding the raw FASTQ files (*_R1_001.fastq.gz / *_R2_001.fastq.gz).
 # You can list several folders to genotype several batches together in ONE VCF if needed.
 raw_fastq_dirs:
-  - "/projects/cts/jamie/raw/batch01_Nov16/S-26-1999"
-  - "/projects/cts/jamie/raw/batch01_Nov16/S-26-2000"
+  - "/path/to/raw_fastqs/folder1"
+  - "/path/to/raw_fastqs/folder2"
+#  - "/path/to/another_batch"
 
 # Samples to leave out (e.g. failed libraries), by sample ID
 exclude_samples:
-  - "143084"
-  - "143085"
+  - "sample_to_skip"
 
 # Test run on a subset: number of samples to use (0 = all samples).
 # Picks samples spread evenly through the sorted sample list (always the same
@@ -91,17 +91,17 @@ metadata_long_column: ""
 #     into reference order automatically
 
 # Reference genome FASTA
-reference_fasta: "/projects/cts/jamie/reference/Axo_Ref.fna"
+reference_fasta: "/path/to/reference.fna"
 
 # Target/bait regions (BED). Variants are only called inside these.
-targets_bed: "/projects/cts/jamie/reference/targets_sorted.bed"
+targets_bed: "/path/to/targets.bed"
 
 # Index reference genome if needed. 
 reference_name: "Axo"   # Indexed reference genome file name; changing it rebuilds the index
 
 # Indexed reference genome path. Set to where the indexed file already exists or where you would like the new
 # file to exist after indexing. 
-reference_index_dir: "/projects/cts/jamie/reference/prepared"   # Path where you want to save the new index
+reference_index_dir: "/path/to/reference/prepared"   # Path where you want to save the new index
 
 
 # ---------------------------------------------------------------------
@@ -207,9 +207,25 @@ vcf_qc: true                    # Imput is true or false (true is default).
         # After the run, makes VCF quality tables in results/qc/qc_summary/
         # (Ts/Tv, per-sample missingness/het/depth, per-site QUAL/QD/FS/MQ/SOR,
         # missingness, MAF and filter status). Summary: vcf_qc_summary.txt
+        # Also checks the VCF (file intact, samples match the sample sheet, nothing
+        # outside the BED, flagged samples): qc_summary/vcf_check/vcf_check.txt
 
-bcftools_bin: "/projects/cts/jamie/conda_env/bcftools/bin/bcftools"
+bcftools_bin: ""
         # bcftools used for vcf_qc. Leave "" to search snpArcher's conda envs.
+
+vcf_check_groups_file: ""       # Imput is a path to a tab-separated file, or "" (default).
+        # Optional, for the VCF check (results/qc/qc_summary/vcf_check/). First line is a
+        # header; column 1 = sample ID, column 2 = group (e.g. all-CTS, all-BTS). The
+        # per-sample table and group averages use it; unlisted samples get run_name.
+        # For runs with the reference samples:
+        # "/path/to/sample_groups.tsv"
+
+vcf_check_min_depth: 6          # Imput can be any positive number (6 is default).
+vcf_check_max_missing: 0.5      # Imput is a fraction from 0 to 1 (0.5 is default).
+        # The VCF check flags samples (flagged_samples.tsv) whose mean depth at passing
+        # sites is below vcf_check_min_depth, or whose missing fraction is above
+        # vcf_check_max_missing. 6x is the minimum for accurate interclass
+        # heterozygosity in triangulaR (see hybrid_index_methods.md).
 
 # -------- OPTIONAL SNPARCHER MODULES --------
 qc_module: true                # Generate QC dashboard (includes PCA, relatedness, map)
@@ -255,9 +271,9 @@ postprocess_exclude_scaffolds: ""  # Imput comma-seperated list of contig names 
 
 # Email for step notifications: one email per finished step, saying if
 # any sample failed in that step. Leave "" for no emails.
-notify_email: "jamiesuesser@vt.edu"
+notify_email: "your_email@example.edu"
 
-slurm_account: "consgen"
+slurm_account: "<your_slurm_account>"
 slurm_partition: "normal_q"
 
 controller_on_login_node: false   # Imput is true or false (false is default).
@@ -267,4 +283,4 @@ controller_on_login_node: false   # Imput is true or false (false is default).
         # true: old behavior, Snakemake runs in a screen session on the login node.
 max_jobs: 100                 # max SLURM jobs at once
 retries: 2                    # failed jobs retry with more memory
-snparcher_conda_env: "/projects/cts/jamie/conda_env/snparcher"
+snparcher_conda_env: "/path/to/conda_env/snparcher"

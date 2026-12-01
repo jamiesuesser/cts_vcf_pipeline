@@ -38,6 +38,21 @@ def say(msg):
     print(f"[vcf_pipeline] {msg}", flush=True)
 
 
+def write_if_changed(path, text):
+    """Write text to path only if it differs from what's there, so an unchanged file
+    keeps its old date. Snakemake reruns on file dates (rerun-triggers: mtime): files
+    rewritten at the start of every run made it rebuild the interval lists and redo
+    HaplotypeCaller for every sample (2026-11-25). Returns True if the file changed."""
+    path = Path(path)
+    if path.exists() and path.read_text() == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+    return True
+
+
 # ---------------------------------------------------------------- settings
 def load_settings():
     global TARGETS_BED, REF_FASTA, PREPARED_REF
@@ -105,17 +120,18 @@ def write_snparcher_metadata(s, run_dir, sample_ids, meta):
     if not (meta and lat and lon):
         return None
     out = run_dir / "config" / "sample_metadata.csv"
-    with open(out, "w") as f:
-        f.write("sample_id,lat,long\n")
-        for sid in sample_ids:
-            row = meta.get(hbs_of(sid))
-            if row and row.get(lat, "").strip() and row.get(lon, "").strip():
-                f.write(f"{sid},{row[lat].strip()},{row[lon].strip()}\n")
+    lines = ["sample_id,lat,long\n"]
+    for sid in sample_ids:
+        row = meta.get(hbs_of(sid))
+        if row and row.get(lat, "").strip() and row.get(lon, "").strip():
+            lines.append(f"{sid},{row[lat].strip()},{row[lon].strip()}\n")
+    write_if_changed(out, "".join(lines))
     return out
 
 
 # ------------------------------------------------------------ sample sheet
-def build_sample_sheet(s, out_csv):
+def collect_samples(s, quiet=False):
+    """Find read pairs in raw_fastq_dirs. Returns (rows, skipped, subset_ids or None)."""
     dirs = s["raw_fastq_dirs"]
     if isinstance(dirs, str):
         dirs = [dirs]
@@ -134,26 +150,47 @@ def build_sample_sheet(s, out_csv):
                 continue
             r2 = r1.with_name(r1.name.replace("_R1_001", "_R2_001", 1))
             if not r2.exists():
-                say(f"WARNING: no R2 for {r1.name}, skipping")
+                if not quiet:
+                    say(f"WARNING: no R2 for {r1.name}, skipping")
                 continue
             if not re.fullmatch(r"[A-Za-z0-9._-]+", sample):
                 die(f"sample ID '{sample}' has characters snpArcher won't accept")
             rows.append((sample, f"{r1.resolve()};{r2.resolve()}"))
     if not rows:
         die("no *_R1_001.fastq.gz files found in raw_fastq_dirs")
+    keep = None
     n_sub = int(s.get("test_subset_size") or 0)
     if n_sub > 0:
         keep = pick_subset(sorted({r[0] for r in rows}), n_sub)
         rows = [r for r in rows if r[0] in keep]
-        (out_csv.parent).mkdir(parents=True, exist_ok=True)
-        (out_csv.parent / "test_subset_samples.txt").write_text("\n".join(sorted(keep)) + "\n")
+    return rows, skipped, keep
+
+
+def build_sample_sheet(s, out_csv):
+    rows, skipped, keep = collect_samples(s)
+    if keep is not None:
+        write_if_changed(out_csv.parent / "test_subset_samples.txt", "\n".join(sorted(keep)) + "\n")
         say(f"TEST SUBSET: using {len(keep)} samples -> {out_csv.parent / 'test_subset_samples.txt'}")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_csv, "w") as f:
-        f.write("sample_id,input_type,input\n")
-        for sample, inp in rows:
-            f.write(f"{sample},fastq,{inp}\n")
+    write_if_changed(out_csv, "sample_id,input_type,input\n"
+                     + "".join(f"{sample},fastq,{inp}\n" for sample, inp in rows))
     sample_ids = sorted({r[0] for r in rows})
+    # Just the IDs: joint genotyping depends on this file (snpArcher edit 1f), so it is
+    # redone when samples are added or removed, but not when FASTQ folders are renamed.
+    ids_file = out_csv.parent / "sample_ids.txt"
+    is_new = not ids_file.exists()
+    if write_if_changed(ids_file, "\n".join(sample_ids) + "\n"):
+        mapfile = out_csv.parent.parent / "results" / "genomics_db" / "mapfile.txt"
+        if is_new and mapfile.exists():
+            # Run folder made before this file existed: if joint genotyping already used
+            # exactly these samples, date the file older so nothing is redone.
+            done = {l.split("\t")[0] for l in mapfile.read_text().splitlines() if l.strip()}
+            if done == set(sample_ids):
+                t = mapfile.stat().st_mtime - 60
+                os.utime(ids_file, (t, t))
+            else:
+                say("sample list differs from the last joint genotyping - it will be redone")
+        elif not is_new:
+            say("sample list changed since the last run - joint genotyping will be redone")
     say(f"sample sheet: {len(sample_ids)} samples ({len(rows)} read pairs) -> {out_csv}")
     if skipped:
         say(f"excluded: {', '.join(sorted(set(skipped)))}")
@@ -230,9 +267,8 @@ def render_config(s, run_dir, samples_csv, metadata_csv, n_samples):
         cfg.pop("sample_metadata", None)
 
     out = run_dir / "config" / "config.yaml"
-    with open(out, "w") as f:
-        f.write("# GENERATED by vcf_pipeline/run_pipeline.py - edit edit_me_before_running.yaml instead\n")
-        yaml.safe_dump(cfg, f, sort_keys=False)
+    write_if_changed(out, "# GENERATED by vcf_pipeline/run_pipeline.py - edit edit_me_before_running.yaml instead\n"
+                     + yaml.safe_dump(cfg, sort_keys=False))
     return out
 
 
@@ -247,7 +283,10 @@ def render_profile(s, run_dir):
     prof["keep-going"] = True
     prof["rerun-incomplete"] = True
     prof["conda-prefix"] = str(CONDA_PREFIX)
-    # Rerun on file timestamps only, so the shared pre-indexed reference is reused
+    # Rerun on file dates only: reuses the shared pre-indexed reference, and renaming
+    # raw-data folders or editing snpArcher code doesn't redo finished samples.
+    # Changing an analysis setting (e.g. het_prior) therefore does NOT rerun anything
+    # by itself - force it, e.g. --forcerun gatk_genotype_gvcfs (see README).
     prof["rerun-triggers"] = ["mtime"]
     prof["cluster-generic-status-cmd"] = str(PIPE / "scripts" / "slurm_status.sh")
     # templates/profile.yaml writes the pipeline folder as __PIPE__ so the repo works wherever it is cloned
@@ -256,10 +295,8 @@ def render_profile(s, run_dir):
             prof[k] = prof[k].replace("__PIPE__", str(PIPE))
     (run_dir / "logs" / "slurm").mkdir(parents=True, exist_ok=True)   # sbatch -o target
     out = run_dir / "profile" / "config.yaml"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w") as f:
-        f.write("# GENERATED by vcf_pipeline/run_pipeline.py - edit edit_me_before_running.yaml or templates/profile.yaml\n")
-        yaml.safe_dump(prof, f, sort_keys=False)
+    write_if_changed(out, "# GENERATED by vcf_pipeline/run_pipeline.py - edit edit_me_before_running.yaml or templates/profile.yaml\n"
+                     + yaml.safe_dump(prof, sort_keys=False))
     return out.parent
 
 
@@ -397,9 +434,9 @@ def prepare_targets(s, run_dir):
         die(f"no regions found in {TARGETS_BED}")
     sorted_rows = sorted(rows, key=lambda r: (r[0], r[1], r[2]))
     out = run_dir / "config" / "targets_sorted.bed"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w") as f:
-        f.writelines(r[3] for r in sorted_rows)
+    # Only rewrite when the targets change: this file is an input to the interval lists,
+    # and a fresh date on it made every HaplotypeCaller job rerun (2026-11-25).
+    write_if_changed(out, "".join(r[3] for r in sorted_rows))
     total = sum(r[2] - r[1] for r in rows)
     note = "already sorted" if sorted_rows == rows else "was not in reference order - sorted"
     say(f"target BED: {len(rows)} regions, {total/1e6:.1f} Mb, {note} -> {out}")
@@ -437,12 +474,26 @@ def find_mosdepth(run_dir):
     return None
 
 
+def sheet_ids(run_dir):
+    """Sample IDs in this run's sample sheet (None if there is no sheet yet)."""
+    sheet = run_dir / "config" / "samples.csv"
+    if not sheet.exists():
+        return None
+    with open(sheet) as f:
+        return {line.split(",")[0] for line in list(f)[1:] if line.strip()}
+
+
 def run_depth(s, run_dir):
     global TARGETS_BED
     sorted_bed = run_dir / "config" / "targets_sorted.bed"
     if sorted_bed.exists():
         TARGETS_BED = sorted_bed
     bams = sorted((run_dir / "results" / "bams" / "markdup").glob("*.bam"))
+    # Only this run's samples: the folder can hold BAMs of samples no longer in the
+    # sample sheet (batch05 reported 473 instead of 284, 2026-11-30)
+    ids = sheet_ids(run_dir)
+    if ids is not None:
+        bams = [b for b in bams if b.stem in ids]
     outd = run_dir / "results" / "ontarget_depth"
     min_depth = int(s.get("min_ontarget_depth", 10))
     if not bams:
@@ -517,11 +568,10 @@ def summarize(s, run_dir, outd, min_depth):
                 if row:
                     qc[row[0]] = row[1:]
 
-    sheet = run_dir / "config" / "samples.csv"
-    samples = set(depth) | set(qc)
-    if sheet.exists():
-        with open(sheet) as f:
-            samples |= {line.split(",")[0] for line in list(f)[1:] if line.strip()}
+    ids = sheet_ids(run_dir)
+    # With a sample sheet, report exactly its samples (leftover depth files from
+    # samples dropped from the run are ignored)
+    samples = ids if ids is not None else set(depth) | set(qc)
     if not samples:
         say("nothing to summarize yet")
         return None
@@ -616,11 +666,20 @@ def run_vcf_qc(s, run_dir):
         say("WARNING: bcftools not found - skipping VCF QC (set bcftools_bin in the settings)")
         return None
     outd = run_dir / "results" / "qc" / "qc_summary"
+    groups = str(s.get("vcf_check_groups_file") or "")
+    if groups and not Path(groups).exists():
+        say(f"WARNING: vcf_check_groups_file not found ({groups}) - VCF check runs without groups")
+        groups = ""
+    bed = run_dir / "config" / "targets_sorted.bed"
+    ids = run_dir / "config" / "sample_ids.txt"
     cmd = ["sbatch", "--wait", "--parsable", "-J", f"vcfqc_{run_dir.name}",
            "-A", s["slurm_account"], "-p", s["slurm_partition"],
            "-o", str(run_dir / "logs" / "slurm" / "vcf_qc_%j.out"),
-           str(PIPE / "scripts" / "vcf_qc.sh"), str(vcf), str(outd), bcftools]
-    say(f"VCF QC on {vcf.name} (waits until done)")
+           str(PIPE / "scripts" / "vcf_qc.sh"), str(vcf), str(outd), bcftools,
+           str(bed) if bed.exists() else "", str(ids) if ids.exists() else "", groups,
+           str(s.get("vcf_check_min_depth", 6)), str(s.get("vcf_check_max_missing", 0.5)),
+           run_dir.name]
+    say(f"VCF QC + checks on {vcf.name} (waits until done)")
     if subprocess.call(cmd) != 0:
         say("WARNING: VCF QC job failed - see logs/slurm/vcf_qc_*.out")
         return None
@@ -643,11 +702,123 @@ def run_vcf_qc(s, run_dir):
              f"Passing filters: {npass} ({100 * npass / total:.1f}%)" if total else "Passing filters: NA",
              f"Ts/Tv: {tstv[2] if len(tstv) > 2 else 'NA'}",
              "", "Sites per FILTER value:"] + [f"  {c:>10}  {f.strip()}" for c, f in counts]
+    chk = outd / "vcf_check" / "vcf_check.txt"
+    checks = [l for l in chk.read_text().splitlines() if l.startswith(("OK", "WARN"))] if chk.exists() else []
+    lines += ["", "Checks (details: vcf_check/vcf_check.txt):"] + [f"  {l}" for l in checks]
     (outd / "vcf_qc_summary.txt").write_text("\n".join(lines) + "\n")
-    for l in lines[1:7]:
+    for l in lines[1:7] + checks:
         say(f"VCF QC: {l}")
     say(f"VCF QC tables: {outd}")
     return outd
+
+
+# ------------------------------------------------- VCF backups / overwrite check
+def final_vcfs(folder):
+    """Final VCFs (raw/filtered) in a run's results/vcfs/, plus their index files."""
+    vdir = Path(folder) / "results" / "vcfs"
+    vcfs = sorted(vdir.glob("*.vcf.gz"))
+    idx = [Path(str(v) + x) for v in vcfs for x in (".tbi", ".csi") if Path(str(v) + x).exists()]
+    return vcfs, idx
+
+
+def keep_dir(s, run_dir):
+    keep_root = str(s.get("keep_results_root") or "").strip()
+    return Path(keep_root) / run_dir.name if keep_root else None
+
+
+def backup_root(s, run_dir):
+    """Backups go with the kept results (/projects), since scratch is purged."""
+    return (keep_dir(s, run_dir) or run_dir) / "vcf_backups"
+
+
+def _manifest(files):
+    return "".join(f"{f.name}\t{f.stat().st_size}\t{int(f.stat().st_mtime)}\n" for f in files)
+
+
+def backup_vcfs(s, run_dir):
+    """Copy the run's current final VCFs (+ indexes and sample list) to
+    vcf_backups/<date_time>/ before anything runs. Skipped if the newest backup
+    already holds these exact files. Returns the backup folder or None."""
+    vcfs, idx = final_vcfs(run_dir)
+    if not vcfs:
+        return None
+    files = vcfs + idx
+    man = _manifest(files)
+    root = backup_root(s, run_dir)
+    old = sorted(p for p in root.glob("*/manifest.tsv")) if root.is_dir() else []
+    if old and old[-1].read_text() == man:
+        say(f"VCF backup: current VCF already backed up in {old[-1].parent}")
+        return old[-1].parent
+    dest = root / time.strftime("%Y-%m-%d_%H%M%S")
+    dest.mkdir(parents=True)
+    say(f"VCF backup: copying {', '.join(v.name for v in vcfs)} to {dest}")
+    try:
+        for f in files:
+            shutil.copy2(f, dest / f.name)
+        for f in ["config/samples.csv", "config/sample_ids.txt", "results/genomics_db/mapfile.txt"]:
+            if (run_dir / f).exists():
+                shutil.copy2(run_dir / f, dest / Path(f).name)
+    except OSError as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        die(f"VCF backup failed ({e}) - nothing was run. Free up space, or delete old "
+            f"backups in {root}, then start again.")
+    (dest / "manifest.tsv").write_text(man)   # written last: marks a complete backup
+    return dest
+
+
+def vcf_sample_ids(run_dir):
+    """Samples the existing VCF was made from (GenomicsDB sample map), else the last sample list."""
+    for f, col in [(run_dir / "results" / "genomics_db" / "mapfile.txt", "\t"),
+                   (run_dir / "config" / "sample_ids.txt", None)]:
+        if f.exists():
+            return {l.split(col)[0].strip() for l in f.read_text().splitlines() if l.strip()}
+    return None
+
+
+def check_overwrite(s, run_dir):
+    """If this run folder already has a finished VCF, say what this run will do to it
+    and ask for 'yes'. Returns True to go ahead."""
+    vcfs, _ = final_vcfs(run_dir)
+    kd = keep_dir(s, run_dir)
+    kept = final_vcfs(kd)[0] if kd else []
+    if not vcfs and not kept:
+        return True
+    rows, _, _ = collect_samples(s, quiet=True)
+    new = {r[0] for r in rows}
+    old = vcf_sample_ids(run_dir)
+    print("\n" + "=" * 72)
+    print(f"Run '{run_dir.name}' already has a finished VCF:")
+    for v in vcfs:
+        print(f"  {v}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(v.stat().st_mtime))})")
+    for v in kept:
+        print(f"  kept copy: {v}")
+    if old is None:
+        print(f"Samples: can't tell which samples the old VCF has; this run uses {len(new)}.")
+    elif old == new:
+        print(f"Samples: same {len(new)} samples as the old VCF. Only steps whose inputs")
+        print("changed are redone, so the VCF is most likely kept as it is.")
+    else:
+        add, rem = sorted(new - old), sorted(old - new)
+        print(f"Samples: CHANGED - old VCF {len(old)}, this run {len(new)} "
+              f"(+{len(add)} added, -{len(rem)} removed).")
+        for label, ids in [("added", add), ("removed", rem)]:
+            if ids:
+                print(f"  {label}: {', '.join(ids[:10])}" + (" ..." if len(ids) > 10 else ""))
+        print("The VCF WILL BE REPLACED. To keep it, use a new run_name instead.")
+    if vcfs:
+        print(f"The current VCF is backed up first, to {backup_root(s, run_dir)}/<date_time>/")
+    print("=" * 72)
+    if not sys.stdin.isatty():
+        print("Not started: no terminal to answer in. Rerun with --overwrite to go ahead.")
+        return False
+    try:
+        ans = input("Type yes to start the run, anything else to stop: ").strip().lower()
+    except EOFError:
+        ans = ""
+    if ans != "yes":
+        print("Stopped - nothing was run or changed.")
+        return False
+    return True
 
 
 # ------------------------------------------------------- copy results back
@@ -669,7 +840,8 @@ RELOCATE = [
     ("results/intervals", "results/pipeline_outputs/intervals"),
 ]
 COPY_EXCLUDE = ["COPIED_TO.txt", "COPIED_FROM.txt", "results/bams/", "results/filtered_fastqs/",
-                "results/reference/", "results/gatk_genomics_db/", "results/fastqs/", ".snakemake/"]
+                "results/reference/", "results/gatk_genomics_db/", "results/fastqs/", ".snakemake/",
+                "vcf_backups/"]
 
 
 def _copy_item(src, dst):
@@ -706,6 +878,20 @@ def copy_results(s, run_dir):
             (dest / new).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(dest / old), str(dest / new))
 
+    # Never overwrite a kept VCF: if the kept one differs from the one about to be
+    # copied (size/date), move it to vcf_backups/<date_time>_kept_copy/ first.
+    src_vcfs, src_idx = final_vcfs(run_dir)
+    src = {f.name: f for f in src_vcfs + src_idx}
+    kv, ki = final_vcfs(dest)
+    changed = [f for f in kv + ki if f.name not in src or _manifest([f]) != _manifest([src[f.name]])]
+    if changed:
+        bdir = dest / "vcf_backups" / (time.strftime("%Y-%m-%d_%H%M%S") + "_kept_copy")
+        bdir.mkdir(parents=True, exist_ok=True)
+        for f in changed:
+            shutil.move(str(f), str(bdir / f.name))
+        (bdir / "manifest.tsv").write_text(_manifest(sorted(bdir.glob("*.vcf.gz*"))))
+        say(f"kept VCF differed from the new one - moved to {bdir}")
+
     say(f"copying results (VCFs, GVCFs, QC, logs; not BAMs) to {dest}")
     excl = COPY_EXCLUDE + [w for w, _ in RELOCATE]
     if shutil.which("rsync"):
@@ -722,6 +908,27 @@ def copy_results(s, run_dir):
         except (OSError, shutil.Error) as e:
             say(f"copy error: {e}")
             rc = 1
+    # results/qc is remade every run: files in the kept copy that this run doesn't have
+    # (e.g. a stale plink.mindrem.id from an earlier run, or files added by hand) are
+    # moved to old_qc_files/<date_time>/ so they aren't mixed in with this run's QC.
+    # qc_metrics and ontarget_depth are copied in below from their working-folder places.
+    src_qc, dst_qc = run_dir / "results" / "qc", dest / "results" / "qc"
+    if rc == 0 and src_qc.is_dir() and dst_qc.is_dir():
+        old = dest / "old_qc_files" / time.strftime("%Y-%m-%d_%H%M%S")
+        moved = 0
+        for f in sorted(dst_qc.rglob("*"), reverse=True):   # files before their folders
+            rel = f.relative_to(dst_qc)
+            if rel.parts[0] in ("qc_metrics", "ontarget_depth") or (src_qc / rel).exists():
+                continue
+            if f.is_dir() and not f.is_symlink():
+                if not any(f.iterdir()):
+                    f.rmdir()
+            else:
+                (old / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(f), str(old / rel))
+                moved += 1
+        if moved:
+            say(f"{moved} old file(s) in the kept results/qc are not from this run - moved to {old}")
     for w, k in RELOCATE:
         if rc == 0 and (run_dir / w).exists():
             rc = _copy_item(run_dir / w, dest / k)
@@ -752,10 +959,19 @@ def main():
                    help="only copy finished results to keep_results_root")
     g.add_argument("--vcf-qc-only", action="store_true",
                    help="only (re)run the VCF quality stats on the finished VCF")
+    g.add_argument("--check-overwrite", action="store_true",
+                   help="only ask for confirmation if the run already has a VCF (used by run_pipeline.sh)")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="don't ask before rerunning a run that already has a VCF (it is still backed up)")
+    ap.add_argument("--forcerun", nargs="+", metavar="RULE", default=[],
+                    help="redo these snpArcher steps (and everything after them), e.g. after "
+                         "changing a setting: --forcerun gatk_genotype_gvcfs")
     args = ap.parse_args()
 
     s = load_settings()
     run_dir = Path(s["output_root"]) / str(s["run_name"])
+    if args.check_overwrite:   # read-only: makes no folders or files
+        return 0 if (args.overwrite or check_overwrite(s, run_dir)) else 1
     (run_dir / "logs" / "slurm").mkdir(parents=True, exist_ok=True)
     say(f"run folder: {run_dir}")
 
@@ -775,6 +991,14 @@ def main():
             copy_results(s, run_dir)   # refresh the /projects copy with the new QC files
         return 0 if ok else 1
 
+    full_run = not (args.prepare_only or args.unlock or args.dry_run)
+    if full_run and not (args.overwrite or os.environ.get("CTS_OVERWRITE_OK")):
+        # run_pipeline.sh asks before submitting; this covers starting it another way
+        if not check_overwrite(s, run_dir):
+            return 1
+    if full_run:
+        backup_vcfs(s, run_dir)   # before the sample sheet/configs are touched
+
     shutil.copy(SETTINGS, run_dir / "edit_me_used_for_this_run.yaml")
     samples_csv = run_dir / "config" / "samples.csv"
     sample_ids = build_sample_sheet(s, samples_csv)
@@ -790,8 +1014,9 @@ def main():
         return 0
     if args.unlock:
         return run_snakemake(run_dir, profile_dir, ["--unlock"])
+    force = ["--forcerun"] + args.forcerun if args.forcerun else []
     if args.dry_run:
-        return run_snakemake(run_dir, profile_dir, ["-n", "--quiet", "rules"])
+        return run_snakemake(run_dir, profile_dir, ["-n", "--quiet", "rules"] + force)
 
     if not os.environ.get("STY") and not os.environ.get("TMUX"):
         say("WARNING: not inside screen - closing this terminal will stop the run")
@@ -808,7 +1033,7 @@ def main():
         say(f"WARNING: interval pre-pass exited with code {rc} - continuing with the main run")
 
     monitor = RunMonitor(s, run_dir, sample_ids)
-    rc = run_snakemake(run_dir, profile_dir, [], monitor)
+    rc = run_snakemake(run_dir, profile_dir, force, monitor)
     save_index(s, run_dir)
     monitor.finish(rc)
     email_depth(s, run_dir, *run_depth(s, run_dir))

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Applies any CTS edits that are missing to an existing vcf_pipeline/snpArcher
 # checkout (branch targeted-calling) and commits them. Safe to run more than once.
-#   bash /projects/cts/jamie/vcf_pipeline/scripts/update_snparcher.sh
+#   bash <pipeline_folder>/scripts/update_snparcher.sh
 set -euo pipefail
 PIPE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$PIPE/snpArcher"

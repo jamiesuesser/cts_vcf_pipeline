@@ -10,7 +10,7 @@
 # ---------------------------
 
 # Target BED
-targets_bed: "/projects/cts/jamie/Testing_Batch03/Ref/targets_sorted.bed"
+targets_bed: "/path/to/targets.bed"   # set in edit_me_before_running.yaml
 
 samples: "config/Batch03_Samples.csv"
 
@@ -27,7 +27,7 @@ samples: "config/Batch03_Samples.csv"
 
 reference:
   name: "Axo"
-  source: "/projects/cts/jamie/Testing_Batch03/Ref/Axo_Ref.fna" 
+  source: "/path/to/reference.fna"   # set in edit_me_before_running.yaml 
  # Can be a refseq/genbank accession, url, or path
 
 # ---------------------------

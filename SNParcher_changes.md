@@ -15,7 +15,7 @@ The only edits to snpArcher's own code. They live on git branch **`targeted-call
 
 To see the exact diff:
 ```
-cd /projects/cts/jamie/vcf_pipeline/snpArcher
+cd <pipeline_folder>/snpArcher
 git diff main targeted-calling
 ```
 
@@ -86,9 +86,9 @@ Mapping (fastp, BWA, duplicate marking), GenomicsDBImport, GenotypeGVCFs, filter
 
 ## 2. Target BED preparation
 
- Source: `/projects/cts/backup/fromIRIS/fonmCTS/batch01/beds/Final_Design_baitCoverage300bpBuffer.bed`
+ Source: the lab's bait design BED (`Final_Design_baitCoverage300bpBuffer.bed`)
  (bait design, 300 bp buffer)
- Used: `/projects/cts/jamie/reference/targets_sorted.bed` (39,908 targets, 31.0 Mb)
+ Used: `reference/targets_sorted.bed` (39,908 targets, 31.0 Mb)
  Change: Sorted into the reference's contig order (`.fai` order), then by start
 
 **Now automatic:** each run checks that every BED contig exists in the reference and writes a reference-sorted
@@ -193,3 +193,19 @@ Re-check after each big run with `scripts/resource_report.py <run folder>`.
 The `fastp` outputs in `results/filtered_fastqs/` are marked `temp()`, so Snakemake deletes them once
 the sample is mapped. They are only read by `bwa_mem` and take ~3 GB per deep sample. Applied by
 `scripts/patch_snparcher.py`; add it to an existing `snpArcher/` with `scripts/update_snparcher.sh`.
+
+### 1f. Joint genotyping depends on the sample list (`workflow/rules/variant_calling/gatk_intervals.smk`, `joint_gvcf.smk`)
+`create_db_mapfile` (the GenomicsDB sample map, the first joint-genotyping step) gets
+`config/sample_ids.txt` as an extra input when that file exists. vcf_pipeline writes that file (one
+sample ID per line) only when the list of samples changes, so Snakemake redoes joint genotyping when
+samples are added or removed, and not otherwise. Before this, removing samples (or adding samples whose
+gVCFs were older than the mapfile) left the old mapfile, GenomicsDB and VCF in place, because Snakemake
+only reruns on file dates (`rerun-triggers: mtime`). Renaming raw-data folders doesn't change the file,
+since it holds IDs, not paths. Applied by `scripts/patch_snparcher.py`; add it to an existing
+`snpArcher/` with `scripts/update_snparcher.sh`.
+
+### Related vcf_pipeline change (2026-12-01): config files keep their dates
+`run_pipeline.py` used to rewrite `config/targets_sorted.bed` (and the other files in `config/`) at the
+start of every run. The new date on the BED made Snakemake rebuild the interval lists, which then
+looked newer than every gVCF, so adding 189 samples to batch05 reran HaplotypeCaller for all 473
+(2026-11-25, ~15-20 h extra). These files are now only rewritten when their contents change.

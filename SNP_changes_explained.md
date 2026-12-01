@@ -57,7 +57,7 @@ targets_bed:
 This gives snpArcher the path to the BED file:
 
 ```yaml
-targets_bed: "/projects/cts/jamie/reference/targets_sorted.bed"
+targets_bed: "/path/to/targets.bed"
 ```
 
 ---
