@@ -327,3 +327,15 @@ The pipeline itself runs in bash, so fish is only needed for these shortcuts.
 
 - **Moving the reference:** use `mv` or `cp -p`. A plain `cp` gives the file a
   new timestamp, which triggers a full ~17-hour re-index.
+
+### PCA with all PCs
+snpArcher's QC step keeps only the top 10 PCs (`plink2 --pca 10`), which its dashboard uses.
+After every run, the pipeline also runs plink2 once more on the same input
+(`results/qc/plink_input.vcf.gz`: snpArcher's QC SNP set) with the same filters, asking for
+one PC per sample left after `--mind` (the number of lines in `results/qc/plink.fam`; plink2
+stops with "Too few samples" if asked for more). Results, in `results/qc/qc_summary/pca_all/`:
+`plink_all.eigenval` (every eigenvalue), `plink_all.eigenvec`, `plink_all.log` and
+`pca_all_summary.txt` (OK/WARN line). The dashboard is unchanged.
+- Rerun it on a finished run: `bash <pipeline_folder>/run_pipeline.sh --pca-only`
+- Turn it off: `pca_all_pcs: false` in `edit_me_before_running.yaml` (on if the line is missing)
+- Needs `qc_module: true`; without snpArcher's QC files it is skipped.

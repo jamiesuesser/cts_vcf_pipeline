@@ -5,6 +5,7 @@
 #   bash vcf_pipeline/run_pipeline.sh --prepare-only  build run folder/sample sheet/configs only
 #   bash vcf_pipeline/run_pipeline.sh --depth-only    only (re)run the depth + sample summary
 #   bash vcf_pipeline/run_pipeline.sh --vcf-qc-only   only (re)run the VCF quality tables
+#   bash vcf_pipeline/run_pipeline.sh --pca-only      only (re)run the PCA with all PCs
 #   bash vcf_pipeline/run_pipeline.sh --unlock        clear a stale Snakemake lock
 #   add --overwrite to a full run to skip the "already has a VCF" question (the VCF is still backed up)
 # Settings: vcf_pipeline/edit_me_before_running.yaml
@@ -28,7 +29,7 @@ ENV=$(getval snparcher_conda_env)
 # Set controller_on_login_node: true in the settings to use the old screen session.
 case " $* " in *" --dry-run "*|*" --prepare-only "*|*" --unlock "*) LONG=0 ;; *) LONG=1 ;; esac
 # Full run = anything that can rerun snpArcher (not dry-run/prepare/unlock/single-step modes)
-case " $* " in *" --dry-run "*|*" --prepare-only "*|*" --unlock "*|*" --depth-only "*|*" --vcf-qc-only "*|*" --copy-results "*|*" --test-email "*) FULL=0 ;; *) FULL=1 ;; esac
+case " $* " in *" --dry-run "*|*" --prepare-only "*|*" --unlock "*|*" --depth-only "*|*" --vcf-qc-only "*|*" --pca-only "*|*" --copy-results "*|*" --test-email "*) FULL=0 ;; *) FULL=1 ;; esac
 
 activate_conda() {
     if ! command -v conda >/dev/null 2>&1; then

@@ -712,6 +712,53 @@ def run_vcf_qc(s, run_dir):
     return outd
 
 
+# ------------------------------------------------------ PCA with all PCs
+def run_pca_all(s, run_dir):
+    """plink2 PCA with one PC per sample -> results/qc/qc_summary/pca_all/.
+    snpArcher's QC step keeps only the top 10 PCs (for its dashboard); this reruns
+    plink2 on the same input (results/qc/plink_input.vcf.gz) with the same filters."""
+    if s.get("pca_all_pcs") is False:
+        return None
+    vcf = run_dir / "results" / "qc" / "plink_input.vcf.gz"
+    fam = run_dir / "results" / "qc" / "plink.fam"
+    if not (vcf.exists() and fam.exists()):
+        say("no snpArcher QC PLINK files (results/qc/plink_input.vcf.gz, plink.fam) - skipping all-PC PCA")
+        return None
+    plink2 = None
+    for base in [CONDA_PREFIX, run_dir / ".snakemake" / "conda"]:
+        hits = sorted(base.glob("*/bin/plink2"))
+        if hits:
+            plink2 = str(hits[0])
+            break
+    plink2 = plink2 or shutil.which("plink2")
+    if not plink2:
+        say("WARNING: plink2 not found - skipping all-PC PCA")
+        return None
+    # Samples left after snpArcher's --mind filter = lines in its plink.fam
+    n = sum(1 for line in open(fam) if line.strip())
+    # --mind value snpArcher used: modules.qc.max_sample_missingness, default 0.49
+    mind = 0.49
+    cfg_file = run_dir / "config" / "config.yaml"
+    if cfg_file.exists():
+        cfg = yaml.safe_load(cfg_file.read_text()) or {}
+        mind = ((cfg.get("modules") or {}).get("qc") or {}).get("max_sample_missingness", mind)
+    outd = run_dir / "results" / "qc" / "qc_summary" / "pca_all"
+    cmd = ["sbatch", "--wait", "--parsable", "-J", f"pcaall_{run_dir.name}",
+           "-A", s["slurm_account"], "-p", s["slurm_partition"],
+           "-o", str(run_dir / "logs" / "slurm" / "pca_all_%j.out"),
+           str(PIPE / "scripts" / "pca_all.sh"), plink2, str(vcf), str(n), str(mind), str(outd)]
+    say(f"PCA with all {n} PCs (waits until done)")
+    if subprocess.call(cmd) != 0:
+        say("WARNING: all-PC PCA job failed - see logs/slurm/pca_all_*.out")
+        return None
+    summ = outd / "pca_all_summary.txt"
+    for l in (summ.read_text().splitlines() if summ.exists() else []):
+        if l.startswith(("OK", "WARN", "eigenvalues")):
+            say(f"PCA: {l}")
+    say(f"PCA (all PCs): {outd}")
+    return outd
+
+
 # ------------------------------------------------- VCF backups / overwrite check
 def final_vcfs(folder):
     """Final VCFs (raw/filtered) in a run's results/vcfs/, plus their index files."""
@@ -959,6 +1006,8 @@ def main():
                    help="only copy finished results to keep_results_root")
     g.add_argument("--vcf-qc-only", action="store_true",
                    help="only (re)run the VCF quality stats on the finished VCF")
+    g.add_argument("--pca-only", action="store_true",
+                   help="only (re)run the PCA with all PCs on a finished run")
     g.add_argument("--check-overwrite", action="store_true",
                    help="only ask for confirmation if the run already has a VCF (used by run_pipeline.sh)")
     ap.add_argument("--overwrite", action="store_true",
@@ -989,6 +1038,11 @@ def main():
         ok = run_vcf_qc(s, run_dir) is not None
         if ok and (run_dir / "COPIED_TO.txt").exists():
             copy_results(s, run_dir)   # refresh the /projects copy with the new QC files
+        return 0 if ok else 1
+    if args.pca_only:
+        ok = run_pca_all(s, run_dir) is not None
+        if ok and (run_dir / "COPIED_TO.txt").exists():
+            copy_results(s, run_dir)   # refresh the /projects copy with the PCA files
         return 0 if ok else 1
 
     full_run = not (args.prepare_only or args.unlock or args.dry_run)
@@ -1038,6 +1092,7 @@ def main():
     monitor.finish(rc)
     email_depth(s, run_dir, *run_depth(s, run_dir))
     run_vcf_qc(s, run_dir)
+    run_pca_all(s, run_dir)
     copy_results(s, run_dir)
     vcfs = sorted((run_dir / "results" / "vcfs").glob("*.vcf.gz"))
     say("snpArcher " + ("finished OK" if rc == 0 else f"exited with errors (code {rc}) - check the log above"))
