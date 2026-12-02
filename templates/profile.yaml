@@ -16,7 +16,7 @@ scheduler: greedy   # the default ILP scheduler used several CPUs on the login n
 # ---------------------------------------------------------------------------
 # Bigger SLURM jobs: group per-sample steps into one submission (CTS edit)
 # Sizes below are from the batch03_test12 run (2026-11-10), see
-# SNParcher_changes.md section 4.
+# docs/SNParcher_changes.md section 4.
 #
 # map: fastp -> bwa -> duplicate marking -> merge -> index -> BAM stats for one
 #      sample in ONE 16-core job (~45 min typical; bwa uses ~55 of 78 GB).

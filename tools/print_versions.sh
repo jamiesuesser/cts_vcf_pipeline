@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prints the software versions this pipeline is using, as a Markdown table.
 #   bash <pipeline folder>/tools/print_versions.sh                 # show
-#   bash <pipeline folder>/tools/print_versions.sh >> REQUIREMENTS.md   # record
+#   bash <pipeline folder>/tools/print_versions.sh >> docs/REQUIREMENTS.md   # record
 PIPE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SETTINGS="$PIPE/edit_me_before_running.yaml"
 ENV="$(grep -E '^snparcher_conda_env:' "$SETTINGS" | head -1 | sed -E 's/^[^:]+:[[:space:]]*//; s/[[:space:]]+#.*$//; s/"//g')"

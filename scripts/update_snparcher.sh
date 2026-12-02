@@ -11,7 +11,7 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 python3 "$PIPE/scripts/patch_snparcher.py" "$DEST"
 if ! git diff --quiet; then
     git -c user.name="CTS pipeline" -c user.email="cts@localhost" commit -qam \
-        "CTS: snpArcher edits (see vcf_pipeline/SNParcher_changes.md)"
+        "CTS: snpArcher edits (see vcf_pipeline/docs/SNParcher_changes.md)"
     git log --oneline -1
     git diff --stat HEAD~1
 fi

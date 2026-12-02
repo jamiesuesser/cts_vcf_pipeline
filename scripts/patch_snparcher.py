@@ -3,7 +3,7 @@
 
 Usage:  python patch_snparcher.py <pipeline_folder>/snpArcher
 
-Edits (see SNParcher_changes.md section 1):
+Edits (see docs/SNParcher_changes.md section 1):
   1a  HaplotypeCaller also gets -L targets_bed with --interval-set-rule INTERSECTION
   1b  config schema accepts the targets_bed key
   1c  the interval list that gVCF and GenomicsDB chunks are cut from is built
@@ -27,7 +27,7 @@ changed = []
 
 
 def die(msg):
-    sys.exit(f"ERROR: {msg} - edit it by hand (see SNParcher_changes.md)")
+    sys.exit(f"ERROR: {msg} - edit it by hand (see docs/SNParcher_changes.md)")
 
 
 # ---- 1a: HaplotypeCaller restricted to the targets --------------------------

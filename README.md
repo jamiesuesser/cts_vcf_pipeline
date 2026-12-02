@@ -25,7 +25,7 @@ You fill in one settings file, run one command, and get:
 
 ## Before running you need the following:
 
-See [`REQUIREMENTS.md`](REQUIREMENTS.md) for software and tested versions.
+See [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) for software and tested versions.
 
 - Raw paired-end FASTQ files
 	- File names must end in `_R1_001.fastq.gz` and `_R2_001.fastq.gz`
@@ -41,7 +41,7 @@ See [`REQUIREMENTS.md`](REQUIREMENTS.md) for software and tested versions.
 
 1. **Fill in the settings file:** `vcf_pipeline/edit_me_before_running.yaml`. On a fresh copy of the
    pipeline, make it from the example first:
-   `cp edit_me_before_running.example.yaml edit_me_before_running.yaml`. Your own settings files
+   `cp other_settings/edit_me_before_running.example.yaml edit_me_before_running.yaml`. Your own settings files
    (`edit_me_before_running*.yaml`) are kept out of git (`.gitignore`), so your email, paths and
    allocation are never pushed; only the example with placeholders is.
   
@@ -132,7 +132,7 @@ Copy the suggestions you agree with into `templates/profile.yaml`.
 
 Each sample's mapping steps run together as **one** 16-core cluster job,
 HaplotypeCaller for each sample is one small 1-core job, and each
-joint-genotyping chunk is one job (see `SNParcher_changes.md` section 4).
+joint-genotyping chunk is one job (see `docs/SNParcher_changes.md` section 4).
 
 7. **Cleaning the reads (fastp).** Removes leftover adapter sequence and
    low-quality bases from each read.
@@ -272,7 +272,7 @@ The pipeline itself runs in bash, so fish is only needed for these shortcuts.
 - `edit_me_before_running.yaml` - **The only file you edit.** All settings and thresholds
 - `run_pipeline.sh` - The command file you run to run the pipeline 
 - `README.md` - This file
-- `SNParcher_changes.md` - Exactly what we changed from the original snpArcher, and why
+- `docs/SNParcher_changes.md` - Exactly what we changed from the original snpArcher, and why
 - `scripts/run_pipeline.py` - Does the work: builds the sample list and settings, runs snpArcher,
  then the depth summary 
 - `scripts/ontarget_depth_array.sh` - Cluster job that measures on-target depth 
@@ -284,8 +284,8 @@ The pipeline itself runs in bash, so fish is only needed for these shortcuts.
 - `scripts/job_wrap.sh` - Runs every cluster job with Java's temp folder on the node's own scratch disk
  (some ARC nodes have a full `/tmp`, which made GATK crash)
 - `tools/fish/` - The `sqs`, `runstatus`, `jobstatus` and `checkrun` commands, plus `install.sh`
-- `tools/print_versions.sh` - Prints the software versions in use (for `REQUIREMENTS.md`)
-- `REQUIREMENTS.md` - Software you need, and the versions this was tested with
+- `tools/print_versions.sh` - Prints the software versions in use (for `docs/REQUIREMENTS.md`)
+- `docs/REQUIREMENTS.md` - Software you need, and the versions this was tested with
 - `templates/` - Base snpArcher settings and cluster settings 
 - `reference/` - Reference genome, target regions, and `prepared/` (the saved index) 
 - `snpArcher/` - snpArcher itself (git branch `targeted-calling`) 
